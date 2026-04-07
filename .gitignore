@@ -1,0 +1,4 @@
+node_modules/
+.env
+ca/ca-private-key.pem
+.codex
