@@ -18,29 +18,38 @@ const caCert = forge.pki.certificateFromPem(
 router.post('/register', async (req, res) => {
     try {
         const { device_id, role, public_key_b64 } = req.body;
+        const normalizedDeviceId = typeof device_id === 'string' ? device_id.trim() : '';
+        const normalizedRole = typeof role === 'string' ? role.trim() : '';
+        const normalizedPublicKeyB64 = typeof public_key_b64 === 'string' ? public_key_b64.trim() : '';
 
         // Basic request validation.
-        if (!device_id || !role || !public_key_b64) {
+        if (!normalizedDeviceId || !normalizedRole || !normalizedPublicKeyB64) {
             return res.status(400).json({
                 error: 'device_id, role, and public_key_b64 are all required'
             });
         }
 
-        if (!['patient', 'nurse'].includes(role)) {
+        if (!['patient', 'nurse'].includes(normalizedRole)) {
             return res.status(400).json({ error: 'role must be patient or nurse' });
         }
 
         // Reuse a still-valid cert if we already have one.
         const existing = await DeviceCertificate.findOne({
-            device_id,
+            device_id: normalizedDeviceId,
             is_revoked: false,
             expires_at: { $gt: new Date() }
         });
 
         if (existing) {
-            console.log(`[REGISTER] Returning existing cert for: ${device_id}`);
+            console.log(`[REGISTER] Returning existing cert for: ${normalizedDeviceId}`);
             return res.json({
                 certificate_pem: existing.certificate_pem,
+                device_id: existing.device_id,
+                role: existing.role,
+                serial_number: existing.serial_number,
+                issued_at: existing.issued_at,
+                expires_at: existing.expires_at,
+                reused: true,
                 message: 'Existing valid certificate returned'
             });
         }
@@ -48,7 +57,7 @@ router.post('/register', async (req, res) => {
         // Turn the base64 payload back into a public key.
         let devicePublicKey;
         try {
-            const publicKeyDer = Buffer.from(public_key_b64, 'base64');
+            const publicKeyDer = Buffer.from(normalizedPublicKeyB64, 'base64');
             const publicKeyAsn1 = forge.asn1.fromDer(
                 forge.util.createBuffer(publicKeyDer.toString('binary'))
             );
@@ -77,8 +86,8 @@ router.post('/register', async (req, res) => {
         cert.validity.notAfter  = expiry;
 
         cert.setSubject([
-            { name: 'commonName',       value: device_id },
-            { name: 'organizationName', value: role      },
+            { name: 'commonName',       value: normalizedDeviceId },
+            { name: 'organizationName', value: normalizedRole     },
             { name: 'countryName',      value: 'IN'      }
         ]);
 
@@ -100,11 +109,11 @@ router.post('/register', async (req, res) => {
         const certPem = forge.pki.certificateToPem(cert);
 
         // Save the latest certificate record.
-        await DeviceCertificate.findOneAndUpdate(
-            { device_id },
+        const savedRecord = await DeviceCertificate.findOneAndUpdate(
+            { device_id: normalizedDeviceId },
             {
-                device_id,
-                role,
+                device_id: normalizedDeviceId,
+                role: normalizedRole,
                 certificate_pem:   certPem,
                 serial_number:     serial,
                 issued_at:         now,
@@ -116,8 +125,16 @@ router.post('/register', async (req, res) => {
             { upsert: true, new: true }
         );
 
-        console.log(`[REGISTER] Certificate issued — device: ${device_id}, role: ${role}`);
-        res.json({ certificate_pem: certPem });
+        console.log(`[REGISTER] Certificate issued — device: ${normalizedDeviceId}, role: ${normalizedRole}`);
+        res.json({
+            certificate_pem: certPem,
+            device_id: savedRecord.device_id,
+            role: savedRecord.role,
+            serial_number: savedRecord.serial_number,
+            issued_at: savedRecord.issued_at,
+            expires_at: savedRecord.expires_at,
+            reused: false
+        });
 
     } catch (err) {
         console.error('[REGISTER] Error:', err);
