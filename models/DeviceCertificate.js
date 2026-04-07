@@ -52,6 +52,6 @@ const deviceCertificateSchema = new mongoose.Schema({
         default: null
     }
 
-}, { timestamps: true });
+}, { timestamps: false, versionKey: false });
 
 module.exports = mongoose.model('DeviceCertificate', deviceCertificateSchema);
